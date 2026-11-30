@@ -36,6 +36,7 @@ pub mod library;
 pub mod logging;
 pub mod macos_install;
 pub mod migrate;
+pub mod multibox;
 pub mod net;
 pub mod paths;
 pub mod portal;
