@@ -182,6 +182,18 @@ pub fn wait_for_exit(_pid: u32) -> std::io::Result<()> {
 }
 
 fn collect_games(system: &System, layout: &Layout) -> Vec<GameProcess> {
+    games_with_paths(system, layout).into_iter().map(|(game, _)| game).collect()
+}
+
+/// [`games_running`], each with its `argv[0]`: the Windows path Wine started,
+/// or the native binary on macOS.
+pub(super) fn games_running_with_paths(layout: &Layout) -> Vec<(GameProcess, String)> {
+    let mut system = System::new();
+    refresh(&mut system);
+    games_with_paths(&system, layout)
+}
+
+fn games_with_paths(system: &System, layout: &Layout) -> Vec<(GameProcess, String)> {
     #[cfg(target_os = "macos")]
     {
         collect_native_games(system, layout)
@@ -202,10 +214,8 @@ fn collect_games(system: &System, layout: &Layout) -> Vec<GameProcess> {
                 if !belongs_to(proc.environ(), &prefixes) {
                     return None;
                 }
-                Some(GameProcess {
-                    pid: pid.as_u32(),
-                    name,
-                })
+                let argv0 = proc.cmd().first().map(|a| a.to_string_lossy().into_owned()).unwrap_or_else(|| name.clone());
+                Some((GameProcess { pid: pid.as_u32(), name }, argv0))
             })
             .collect()
     }
@@ -214,7 +224,7 @@ fn collect_games(system: &System, layout: &Layout) -> Vec<GameProcess> {
 /// Native macOS: a game is a process whose executable lives under a WoW
 /// install we own. There is no Wine prefix to attribute by environment.
 #[cfg(target_os = "macos")]
-fn collect_native_games(system: &System, layout: &Layout) -> Vec<GameProcess> {
+fn collect_native_games(system: &System, layout: &Layout) -> Vec<(GameProcess, String)> {
     let roots: Vec<std::path::PathBuf> = layout
         .libraries()
         .all()
@@ -238,7 +248,8 @@ fn collect_native_games(system: &System, layout: &Layout) -> Vec<GameProcess> {
             if lower.contains("blizzard error") || lower.contains("crashpad") {
                 return None;
             }
-            Some(GameProcess { pid: pid.as_u32(), name })
+            let argv0 = proc.cmd().first().map(|a| a.to_string_lossy().into_owned()).unwrap_or_else(|| name.clone());
+            Some((GameProcess { pid: pid.as_u32(), name }, argv0))
         })
         .collect()
 }

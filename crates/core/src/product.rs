@@ -580,10 +580,10 @@ pub struct ProductProfile {
     /// [`crate::launch_options`]. Empty for none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub launch_options: String,
-    /// Optional content opted in to, by tag name, e.g. `HighRes`.
-    pub optional_content: Vec<String>,
-    /// What the last plan said this product offers: a cache, not a setting.
-    pub optional_available: Vec<String>,
+    /// Multi-box: how many clients PLAY starts, up to
+    /// [`crate::multibox::MAX_CLIENTS`]. `None` is off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub multibox: Option<u8>,
     /// The language this product is installed in, e.g. `deDE`. `None` follows
     /// [`crate::config::Config::locale`], the one chosen at setup.
     pub locale: Option<String>,
@@ -595,6 +595,11 @@ pub struct ProductProfile {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executable: Option<String>,
 }
+
+/// The high-resolution texture pack's manifest tag. The launcher no longer
+/// fetches it, only finds and deletes what earlier builds did: of the WoW
+/// product configs only `wow_classic`'s `install_packages` offers it.
+pub const HIGH_RES: &str = "HighRes";
 
 /// Lifecycle of a product's Wine/Proton prefix.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
