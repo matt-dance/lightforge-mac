@@ -215,16 +215,29 @@ pub enum Runs {
     Game,
     /// Battle.net or Agent, starting something for this product.
     BattleNet,
+    /// Another client of a game already up: the game's own settings under
+    /// whichever build serves the prefix. In Seamless mode the first client
+    /// came through Battle.net, under its pin, not the game's.
+    Beside,
 }
 
 impl Runs {
     /// The build this workload resolves to for `code`.
-    fn pin<'a>(self, config: &'a Config, code: &ProductCode) -> Option<&'a str> {
+    fn pin(self, config: &Config, layout: &Layout, code: &ProductCode) -> Option<String> {
         match self {
-            Self::Game => config.effective_proton(code),
-            Self::BattleNet => config.handoff_proton(code),
+            Self::Game => config.effective_proton(code).map(str::to_owned),
+            Self::BattleNet => config.handoff_proton(code).map(str::to_owned),
+            Self::Beside => serving_proton(layout).or_else(|| Self::Game.pin(config, layout, code)),
         }
     }
+}
+
+/// The version of the build serving the prefix, if anything runs there.
+fn serving_proton(layout: &Layout) -> Option<String> {
+    let dirs = AppDirs::discover().ok()?;
+    let steam = lightforge_core::steam::SteamRoot::discover();
+    let builds = lightforge_core::proton::discover_all(steam.as_ref(), &dirs.proton_dir());
+    lightforge_core::preflight::serving_build(&builds, layout).map(|build| build.version.clone())
 }
 
 /// The build a launch would use, and how it sits against the prefix.
@@ -246,7 +259,7 @@ pub fn prefix_fit(
     };
     let steam = lightforge_core::steam::SteamRoot::discover();
     let builds = proton::discover_all(steam.as_ref(), &dirs.proton_dir());
-    let Some(build) = proton::select(&builds, runs.pin(config, code)) else {
+    let Some(build) = proton::select(&builds, runs.pin(config, layout, code).as_deref()) else {
         return (None, proton::PrefixFit::Unknown);
     };
     let built_by = proton::prefix_build(&layout.compat_data());
@@ -268,31 +281,33 @@ fn runner_for(
     // them inherit. See `Config::battle_net_tweaks` for why that cannot be
     // per-game.
     let tweaks = match runs {
-        Runs::Game => config.product(code).map(|p| p.profile.tweaks.clone()).unwrap_or_default(),
+        Runs::Game | Runs::Beside => config.product(code).map(|p| p.profile.tweaks.clone()).unwrap_or_default(),
         Runs::BattleNet => config.battle_net_tweaks.clone(),
     };
-    lightforge_core::launch::runner(layout, &dirs, code, runs.pin(config, code), &tweaks, &HostTools::detect())
+    let pin = runs.pin(config, layout, code);
+    lightforge_core::launch::runner(layout, &dirs, code, pin.as_deref(), &tweaks, &HostTools::detect())
         .map(|(runner, _)| runner)
         .map_err(|e| chain(&e))
 }
 
-/// [`runner_for`] Battle.net itself, inside Steam's runtime where the host has
-/// no 32-bit gnutls. Only for the calls that start the client or hand it
+/// [`runner_for`] Battle.net itself, inside Steam's runtime where the host
+/// lacks 32-bit libraries it needs. Only for the calls that start the client or hand it
 /// something, everything else about the prefix still runs on the host.
 fn client_runner(
     config: &Config,
     layout: &Layout,
     code: &ProductCode,
 ) -> Result<lightforge_core::prefix::ProtonRunner, Problem> {
-    in_tls_container(runner_for(config, layout, code, Runs::BattleNet)?)
+    in_battle_net_container(runner_for(config, layout, code, Runs::BattleNet)?)
 }
 
-/// `runner` inside Steam's runtime, where the host has no 32-bit gnutls.
-fn in_tls_container(
+/// `runner` inside Steam's runtime, where the host lacks 32-bit libraries
+/// Battle.net needs; see [`lightforge_core::runtime::battle_net_container`].
+fn in_battle_net_container(
     runner: lightforge_core::prefix::ProtonRunner,
 ) -> Result<lightforge_core::prefix::ProtonRunner, Problem> {
     let steam = lightforge_core::steam::SteamRoot::discover();
-    match lightforge_core::runtime::tls_container(runner.build(), steam.as_ref()) {
+    match lightforge_core::runtime::battle_net_container(runner.build(), steam.as_ref()) {
         Ok(Some(entry)) => Ok(runner.in_container(entry)),
         Ok(None) => Ok(runner),
         Err(e) => Err(Problem::of(&e)),

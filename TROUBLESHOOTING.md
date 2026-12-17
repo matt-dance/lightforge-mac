@@ -28,6 +28,21 @@ please tell me. It means the check passed and something else is missing that
 the check can't see. Send a report; it includes the installer's own error
 output.
 
+### Battle.net's login window has no text
+
+The window opens, but every label, field and button is empty. Battle.net is
+32-bit and draws its text with the system's 32-bit freetype and fontconfig;
+with only the 64-bit ones it draws nothing.
+
+When Lightforge finds those missing (or gnutls), it runs Battle.net inside
+Steam's own Steam Linux Runtime, which brings all three, so nothing has to be
+installed into the system. That needs Steam with the runtime installed; if
+it's missing, Lightforge says so and gives the `steam://install/…` link.
+
+On an atomic system (Bazzite, Silverblue and friends) that is the better way:
+layering `freetype.i686` and `fontconfig.i686` with `rpm-ostree` works, but
+can get in the way of later system updates.
+
 ### "the prefix at … has not been created yet", or "no Battle.net install at …"
 
 Setup was declined or interrupted. Nothing is broken, it just hasn't been done
@@ -83,16 +98,13 @@ Lightforge looks for them at startup and on the Storage page.
 
 ### The download is much bigger than I expected
 
-Some builds have optional content, usually high-resolution textures. On the
-Forever beta the texture pack alone is **37 GiB**.
+Some builds carry a high-resolution texture pack. On WoW Forever it is about
+**37 GiB**. Lightforge doesn't download it: Battle.net offers it for no WoW
+game but MoP Classic, so an install without it is what Battle.net gives you.
 
-Before an install or update, the Play panel lists what's included:
-*"includes optional content: …"*. The texture pack is a checkbox in the
-install dialog, with its size next to it, and afterwards a switch called
-**High-resolution textures** in **Game Settings › Graphics** (the cog next to
-PLAY). It's off unless you turn it on, which is also Battle.net's default.
-Turning it on starts the download; turning it off asks whether to delete the
-texture files as well.
+Versions up to 1.0.0-beta.14 had a switch for it. If you turned it on, part or
+all of the pack is still on disk, and **Game Settings › Graphics** (the cog
+next to PLAY) shows how much with a **Delete** button.
 
 ### The download is slower than my connection
 

@@ -17,10 +17,15 @@ impl Lightforge {
             section("Graphics", self.graphics_group(settings)),
             section("Environment", self.environment_group(Scope::Product)),
             section("Launch options", self.launch_options_group()),
-            section("Game", self.game_group(settings)),
-            section("Proton", self.proton_group(settings)),
         ]
         .spacing(theme::LG);
+        // Extra clients are direct starts: only a game Lightforge installs has one.
+        if self.kind_of(&settings.code) == Kind::Managed {
+            sections = sections.push(section("Multi-box", self.multibox_group(&settings.code)));
+        }
+        sections = sections
+            .push(section("Game", self.game_group(settings)))
+            .push(section("Proton", self.proton_group(settings)));
         if self.config.addon_manager {
             sections = sections.push(section("Addons", self.addons_group()));
         }
@@ -32,13 +37,22 @@ impl Lightforge {
         ]
         .align_y(Alignment::Center);
 
+        let mut heading = column![
+            text("Game Settings").size(theme::TITLE),
+            muted(settings.label.clone(), theme::LABEL),
+        ]
+        .spacing(theme::XS);
+        // Battle.net starts the game with its own Proton and settings.
+        if self.plays_via_battle_net(&settings.code) {
+            heading = heading.push(muted(
+                "In Seamless Battle.net Mode PLAY goes through Battle.net and its settings; these apply to Launch via Lightforge.".to_owned(),
+                theme::CAPTION,
+            ));
+        }
+
         container(
             column![
-                column![
-                    text("Game Settings").size(theme::TITLE),
-                    muted(settings.label.clone(), theme::LABEL),
-                ]
-                .spacing(theme::XS),
+                heading,
                 container(focus::region(
                     "game settings",
                     scrollable(sections)
@@ -176,46 +190,34 @@ impl Lightforge {
             ));
         }
 
-        // Only where the build has textures behind the option.
-        if let Some(bytes) = settings.textures_bytes {
-            let on = self.opted_optional(&settings.code).iter().any(|n| n == HIGH_RES);
+        // Only where an earlier opt-in left the pack on disk.
+        if let Some(bytes) = settings.textures_found {
             let working = matches!(
                 settings.textures,
                 TexturesStep::Planning | TexturesStep::Removing
             );
-            let about = match (&settings.textures, on) {
-                (TexturesStep::Planning, _) => "Working out what can be deleted…".to_owned(),
-                (TexturesStep::Removing, _) => {
+            let about = match &settings.textures {
+                TexturesStep::Planning => "Working out what can be deleted…".to_owned(),
+                TexturesStep::Removing => {
                     "Deleting the textures. This rewrites game archives and takes a minute."
                         .to_owned()
                 }
-                (_, true) => format!("Downloaded and kept up to date, {}.", size_of(bytes)),
-                (_, false) => format!(
-                    "Sharper textures, {}. Switching on starts the download.",
+                _ => format!(
+                    "{} on disk from an earlier download. Lightforge no longer \
+                     downloads or updates them.",
                     size_of(bytes)
                 ),
             };
-            let switch: Element<'a, Message> = match working || self.locked() {
-                true => iced::widget::toggler(on)
-                    .size(theme::tap_text(20.0))
-                    .style(theme::switch)
-                    .into(),
-                false => clickable(
-                    "high res textures",
-                    iced::widget::toggler(on)
-                        .on_toggle(|on| Message::OptionalContent(HIGH_RES.to_owned(), on))
-                        .size(theme::tap_text(20.0))
-                        .style(theme::switch),
-                ),
-            };
-            rows.push(setting(optional_label(HIGH_RES), about, None, switch));
+            let delete = secondary("Delete", Message::DeleteTextures)
+                .enabled(!working && !self.locked() && !matches!(settings.textures, TexturesStep::Ask(_)));
+            rows.push(setting("High-resolution textures", about, None, delete));
 
             // The question, in the group it belongs to, once it is asked.
             if let TexturesStep::Ask(plan) = &settings.textures {
                 rows.push(setting(
-                    "Delete the texture files too?",
+                    "Delete the texture files?",
                     format!(
-                        "Switched off. Deleting them frees {} and leaves everything else alone.",
+                        "Deleting them frees {} and leaves everything else alone.",
                         size_of(plan.freed)
                     ),
                     None,
@@ -306,6 +308,38 @@ impl Lightforge {
         );
 
         setting_card(body)
+    }
+
+    /// Several clients of the game at once, each signed in by hand.
+    fn multibox_group(&self, code: &ProductCode) -> Element<'_, Message> {
+        let count = self.multibox(code);
+        let mut rows = vec![setting(
+            "Multi-box",
+            "Run more than one client of this game at once.",
+            self.hint(
+                "Every client after the first starts through Lightforge in a window, with its own \
+                 Config-2.wtf and on, so it asks for a login. While the game runs, Launch additional \
+                 client adds one more, up to five.",
+            ),
+            switch("multibox", count.is_some(), Message::MultiboxToggled),
+        )];
+        if count.is_some() {
+            rows.push(setting(
+                "Clients on PLAY",
+                "How many start together. The first goes through Battle.net in Seamless mode.",
+                None,
+                self.picker(
+                    "multibox clients".to_owned(),
+                    (1..=lightforge_core::multibox::MAX_CLIENTS).collect(),
+                    count,
+                    "",
+                    Message::MultiboxClientsPicked,
+                    Length::Fixed(120.0),
+                    theme::BODY,
+                ),
+            ));
+        }
+        setting_group(rows)
     }
 
     /// Where the game lives, and what can be done to the files there.
