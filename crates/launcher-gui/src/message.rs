@@ -163,13 +163,18 @@ pub(crate) enum Message {
     GameStarted(Result<tasks::Started, Problem>),
     /// Forever's first-launch window is on screen, or the wait timed out.
     GameWindowReady,
-    /// A session's game exited.
-    GameExited(ProductCode, Result<String, Problem>),
-    /// STOP was pressed on the selected game: ask first.
+    /// A session's game exited, by pid.
+    GameExited(ProductCode, u32, Result<String, Problem>),
+    /// STOP was pressed on the selected game: ask first. It stops every
+    /// multi-box client of the game.
     AskStopGame,
     StopGameDismiss,
     StopGameConfirm,
-    GameStopped(ProductCode, Result<String, Problem>),
+    GameStopped(u32, Result<String, Problem>),
+    /// Multi-box: start one more client of the selected game.
+    LaunchAdditionalClient,
+    /// Multi-box: stop one client, by pid, from the list beside PLAY.
+    StopClient(u32),
     /// Every few seconds: is the Battle.net client up?
     ClientWatch,
     /// The poll's answer: the client up, and a game in the prefix.
@@ -189,6 +194,9 @@ pub(crate) enum Message {
     /// game is up, the client needs a person, or nothing started.
     HandoffStarted(Result<tasks::Handoff, Problem>),
     BattleNet,
+    /// Start a Lightforge-managed game directly, where PLAY would hand it to
+    /// Battle.net; see [`Lightforge::plays_via_battle_net`].
+    LaunchViaLightforge,
     ManageSubscription,
     /// Game Tools: ask the file picker for an installer or a program.
     CompanionPick(CompanionPick),
@@ -275,6 +283,10 @@ pub(crate) enum Message {
     PrefixReleased(Result<(), String>),
     /// Whether the game in Game Settings gets DXVK-NVAPI.
     NvapiPicked(lightforge_core::tweaks::Nvapi),
+    /// Multi-box on or off for the game in Game Settings.
+    MultiboxToggled(bool),
+    /// How many clients PLAY starts with multi-box on.
+    MultiboxClientsPicked(u8),
     /// The library picked in Game Settings to move the game to, by id.
     MoveTargetPicked(String),
     /// Move the game in Game Settings to the picked library.
@@ -293,11 +305,10 @@ pub(crate) enum Message {
     ClearShaderCache,
     /// `true` when there was a cache to delete.
     ShaderCacheCleared(Result<bool, String>),
-    /// Opt in or out of one optional download, by manifest tag name. On starts
-    /// the download; off asks whether to delete what it fetched.
-    OptionalContent(String, bool),
-    /// What the open Game Settings product's optional download weighs.
-    OptionalSized(ProductCode, Box<Result<lightforge_core::tact::install::Offerings, String>>),
+    /// How much of the texture pack the open Game Settings product has on disk.
+    TexturesFound(ProductCode, Box<Result<lightforge_core::tact::install::Offerings, String>>),
+    /// Work out what deleting the texture pack would free, then ask.
+    DeleteTextures,
     /// What deleting an optional download's files would free.
     OptionalPlanned(Result<Box<lightforge_core::tact::reclaim::Reclaim>, String>),
     /// Leave the files an option fetched where they are.
@@ -351,6 +362,11 @@ pub(crate) enum Message {
 
     Show(Screen),
     SetupStatus(Option<Box<SetupStatus>>),
+    /// The start-up note that setup is not finished: open Setup, or close it.
+    SetupNoticeOpen,
+    SetupNoticeClose,
+    /// The note's "Ignore" (false) and its switch in Settings › General.
+    ShowSetupNotice(bool),
     RunSetup,
     /// The first-run wizard; see [`wizard`].
     Wizard(wizard::Msg),
@@ -374,6 +390,8 @@ pub(crate) enum Message {
     DownloadLimitChanged(String),
     /// The pause-while-playing switch was flipped.
     PauseWhilePlaying(bool),
+    /// Whether `lightforge play` updates the game and its addons first.
+    UpdateOnPlay(bool),
     /// The setup language, from Settings: what new games download in.
     GameLanguage(String),
     /// The download region, from Settings. Distinct from the wizard's pick.
@@ -394,6 +412,8 @@ pub(crate) enum Message {
     CloseBattleNetOnPlay(bool),
     /// Whether Battle.net is kept running between games.
     BattleNetInBackground(bool),
+    /// Whether closing Lightforge closes everything in the prefix.
+    ClosePrefixOnExit(bool),
     /// Restart now, for the mode just switched.
     ModeRestart,
     /// Not now: the mode just switched applies without a restart.
@@ -438,7 +458,6 @@ pub(crate) enum Message {
     ProtonSizes(Vec<(PathBuf, u64)>),
     StorageMeasured(Box<storage::Report>),
     InstallOffered(ProductCode, Box<Result<Offerings, String>>),
-    InstallHighRes(bool),
     InstallTarget(usize),
     InstallCancel,
     InstallStart,
@@ -550,8 +569,9 @@ pub(crate) enum Message {
     ConfirmRestore(Option<String>),
     ConfirmDeleteBackup,
     BackupFinished(Result<String, String>),
-    /// Open the detail view for one addon: provider, id, name.
-    ShowAddonDetail(String, String, String),
+    /// Open the detail view for one addon: provider, id, name, and the build
+    /// whose changelog to show (the newest when `None`).
+    ShowAddonDetail(String, String, String, Option<String>),
     /// The catalogue answered with the project, description and changelog.
     AddonDetailLoaded(Box<Result<addonwork::Detail, String>>),
     /// Which half of the detail view is showing.
@@ -568,10 +588,7 @@ pub(crate) enum Message {
     AddonManager(bool),
     /// Whether addons update themselves unless they say otherwise.
     AddonAutoUpdateDefault(bool),
-    /// Update whatever updates itself, for the product on screen.
-    AutoUpdateAddons,
-    /// `None` when there was nothing to update.
-    AutoUpdateFinished(Result<Option<Box<lightforge_core::addons::Report>>, Problem>),
+    AutoUpdateFinished(ProductCode, Result<addonwork::AutoPass, Problem>),
     SettingsTab(SettingsTab),
     SearchChanged(String),
     /// Search Browse for an addon by name: a missing dependency.
